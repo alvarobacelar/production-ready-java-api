@@ -19,6 +19,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.opentelemetry.api.trace.Span;
+
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -27,9 +29,7 @@ import java.util.stream.Collectors;
 public class RecipeQBServiceImpl extends QueryBuilderService<Recipe> implements RecipeQBService {
 
     private final Logger log = LoggerFactory.getLogger(RecipeQBService.class);
-
     private final RecipeRepository recipeRepository;
-
     private final RecipeMapper recipeMapper;
 
     public RecipeQBServiceImpl(RecipeRepository recipeRepository, RecipeMapper recipeMapper) {
@@ -41,18 +41,49 @@ public class RecipeQBServiceImpl extends QueryBuilderService<Recipe> implements 
     @Transactional(readOnly = true)
     public Page<RecipeDTO> findByCriteria(RecipeCriteria criteria, Pageable pageable) {
         log.debug("Request to find Recipes by criteria: " + criteria);
+
+        // --- OpenTelemetry: Contexto da Busca ---
+        Span span = Span.current();
+        span.setAttribute("context.recipe.search.action", "find_by_criteria");
+        span.setAttribute("db.page.number", pageable.getPageNumber());
+        span.setAttribute("db.page.size", pageable.getPageSize());
+
+        // Identifica quais filtros estão sendo usados (útil para otimizar índices de BD)
+        if (criteria != null) {
+            if (criteria.getId() != null) {
+                span.setAttribute("filter.used.id", true);
+            }
+            if (criteria.getCategory() != null) {
+                // toString() do criteria filter geralmente mostra algo como [equals=Massa]
+                span.setAttribute("filter.value.category", criteria.getCategory().toString());
+            }
+            if (criteria.getServings() != null) {
+                span.setAttribute("filter.value.servings", criteria.getServings().toString());
+            }
+            if (criteria.getIngredients() != null) {
+                // Saber se o usuário está filtrando por ingredientes (join pesado)
+                span.setAttribute("filter.used.ingredients", true);
+            }
+        }
+        // ----------------------------------------
+
         Specification<Recipe> specification = buildSpecification(criteria);
         Page<Recipe> result = getPaginatedRecipes(specification, pageable);
+        
+        // --- OpenTelemetry: Resultado ---
+        span.setAttribute("context.recipe.search.total_results", result.getTotalElements());
+        // --------------------------------
+
         return result.map(recipeMapper::toDto);
     }
 
     /**
      * Function to convert {@link RecipeCriteria} to a {@link Specification}
-     *
-     * @param criteria The object which holds all the filters, which the entities should match.
-     * @return the matching {@link Specification} of the entity.
+     * ...
      */
     private Specification<Recipe> buildSpecification(RecipeCriteria criteria) {
+        // O buildSpecification é rápido e puramente lógico, 
+        // geralmente não precisa de instrumentação própria.
         Specification<Recipe> specification = Specification.where(null);
         if (criteria != null) {
             if (criteria.getId() != null) {
@@ -80,8 +111,17 @@ public class RecipeQBServiceImpl extends QueryBuilderService<Recipe> implements 
     }
 
     private Page<Recipe> getPaginatedRecipes(Specification<Recipe> specification, Pageable pageable) {
+        // 1. Busca paginada (apenas entidades principais)
         Page<Recipe> recipePage = recipeRepository.findAll(specification, pageable);
+        
         List<Long> recipeIds = recipePage.getContent().stream().map(Recipe::getId).collect(Collectors.toList());
+        
+        // --- OpenTelemetry: Monitoramento da Otimização ---
+        // Aqui você monitora a estratégia de "fetch em dois passos"
+        Span.current().setAttribute("db.fetch.ids_count", recipeIds.size());
+        // --------------------------------------------------
+
+        // 2. Busca com relacionamentos (Eager Load manual)
         List<Recipe> recipesWithIngredients = recipeRepository.findAllWithIngredientsByIds(recipeIds);
 
         return new PageImpl<>(recipesWithIngredients, pageable, recipePage.getTotalElements());

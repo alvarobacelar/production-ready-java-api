@@ -44,7 +44,7 @@ public class CustomExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ResponseEntity<HttpErrorResponse> handleException(Exception ex) {
-        return HttpExceptionFactory.serverError("An error occurred", ex.getMessage());
+        return HttpExceptionFactory.serverError("An error occurred", ex.getMessage(), ex);
     }
 
 }

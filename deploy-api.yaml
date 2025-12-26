@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: java-app-deployment
+  labels:
+    app: java-app
+spec:
+  replicas: 1  # Sobe 2 pods para garantir disponibilidade
+  selector:
+    matchLabels:
+      app: java-app
+  template:
+    metadata:
+      labels:
+        app: java-app
+    spec:
+      containers:
+        - name: java-app-container
+          # ATENÇÃO: Substitua pelo nome da sua imagem no Docker Hub/ECR
+          # Se estiver testando local (Minikube/Kind), use: imagePullPolicy: Never
+          image: alvarobacelar/java-api:otel-debug
+          imagePullPolicy: Always
+          
+          ports:
+            - containerPort: 8081
+          
+          # Configuração do OpenTelemetry (Variáveis de Ambiente)
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "api-java-producao"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "environment=dev,service.version=1.0"
+            - name: OTEL_TRACES_EXPORTER
+              value: 'otlp'
+            - name: OTEL_METRICS_EXPORTER
+              value: 'otlp'
+            - name: OTEL_LOGS_EXPORTER
+              value: 'otlp'
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: 'grpc'
+            - name: SPRING_PROFILES_ACTIVE
+              value: dev
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=75.0"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              # Substitua pelo endereço do seu coletor
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            
+
+          # Health Checks (Essencial para Kubernetes não matar o pod à toa)
+          readinessProbe:
+            tcpSocket:
+              port: 8081
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8081
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: java-app-service
+spec:
+  selector:
+    app: java-app
+  # LoadBalancer cria um IP externo (se usar AWS/GCP/Azure)
+  # Se for local, ele expõe na rede do host
+  type: ClusterIP 
+  ports:
+    - protocol: TCP
+      port: 80      # Porta que o mundo vê
+      targetPort: 8081  # Porta da sua aplicação Java

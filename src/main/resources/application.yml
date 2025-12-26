@@ -30,5 +30,16 @@ springdoc:
     path: /swagger-ui-recipes.html
   enable-spring-security: true
 
+management:
+  otlp:
+    metrics:
+      export:
+        # IMPORTANTE: O registro OTLP do Micrometer usa HTTP.
+        # Não use a porta 4317 (gRPC). Use 4318 e inclua o path /v1/metrics.
+        url: http://otel-collector.observability.svc.cluster.local:4318/v1/metrics
+        # Intervalo de envio (10s para teste/debug, 1m para prod)
+        step: 15s
+        enabled: true
+
 server:
   port: 8081
